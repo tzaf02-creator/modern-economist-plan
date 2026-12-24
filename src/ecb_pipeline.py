@@ -31,7 +31,7 @@ SILVER_SCHEMA = pa.DataFrameSchema(
 
 def extract_to_bronze() -> dict:
     """Τραβάει τα δεδομένα από την ΕΚΤ και αποθηκεύει το ωμό JSON στο Bronze."""
-    response = requests.get(URL, params=PARAMS, timeout=(5, 15))
+    response = requests.get(URL, params=PARAMS, timeout=(10, 60))
     response.raise_for_status()
     payload = response.json()
 
