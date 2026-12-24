@@ -3,29 +3,25 @@ from pathlib import Path
 import pandas as pd
 import pandera.pandas as pa
 import requests
+from dlq import validate_with_dlq
 
-# 1. Ρυθμίσεις API και διαδρομών (Bronze -> Silver)
 URL = "https://data-api.ecb.europa.eu/service/data/EXR/D.USD.EUR.SP00.A"
 PARAMS = {"startPeriod": "2024-01-01", "format": "jsondata"}
 
 BRONZE_PATH = Path("data/bronze/ecb_eur_usd_raw.json")
 SILVER_PATH = Path("data/silver/ecb_eur_usd_clean.csv")
+DLQ_PATH = Path("data/quarantine/ecb_eur_usd_dlq.csv")
 
-# 2. Ορισμός Data Contract για το Silver layer
 SILVER_SCHEMA = pa.DataFrameSchema(
     {
-        "date": pa.Column(
-            "datetime64[ns]",
-            nullable=False,
-            unique=True,
-        ),
+        "date": pa.Column("datetime64[ns]", nullable=False, unique=True),
         "eur_usd": pa.Column(
             float,
             nullable=False,
             checks=pa.Check.in_range(0.5, 2.5),
         ),
     },
-    strict=True,  # Απορρίπτει άγνωστες/έξτρα στήλες
+    strict=True,
 )
 
 
@@ -44,15 +40,12 @@ def extract_to_bronze() -> dict:
 
 
 def transform_and_validate(payload: dict) -> pd.DataFrame:
-    """Καθαρίζει τα δεδομένα, εφαρμόζει το Data Contract και αποθηκεύει στο Silver."""
+    """Καθαρίζει τα δεδομένα, απομονώνει τυχόν σφάλματα στο DLQ και σώζει στο Silver."""
     time_values = payload["structure"]["dimensions"]["observation"][0]["values"]
     observations = payload["dataSets"][0]["series"]["0:0:0:0:0"]["observations"]
 
     records = [
-        {
-            "date": time_values[int(idx)]["id"],
-            "eur_usd": float(values[0]),
-        }
+        {"date": time_values[int(idx)]["id"], "eur_usd": float(values[0])}
         for idx, values in observations.items()
     ]
 
@@ -60,9 +53,7 @@ def transform_and_validate(payload: dict) -> pd.DataFrame:
     df["date"] = pd.to_datetime(df["date"])
     df = df.sort_values("date").reset_index(drop=True)
 
-    # Έλεγχος ποιότητας (Data Contract) πριν την αποθήκευση
-    validated_df = SILVER_SCHEMA.validate(df)
-    print("[Pandera] Data Contract πέρασε επιτυχώς!")
+    validated_df = validate_with_dlq(df, SILVER_SCHEMA, DLQ_PATH)
 
     SILVER_PATH.parent.mkdir(parents=True, exist_ok=True)
     validated_df.to_csv(SILVER_PATH, index=False)
