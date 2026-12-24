@@ -6,7 +6,7 @@ import requests
 
 # 1. Ρυθμίσεις API και διαδρομών (Bronze -> Silver)
 URL = "https://data-api.ecb.europa.eu/service/data/EXR/D.USD.EUR.SP00.A"
-PARAMS = {"lastNObservations": 30, "format": "jsondata"}
+PARAMS = {"startPeriod": "2024-01-01", "format": "jsondata"}
 
 BRONZE_PATH = Path("data/bronze/ecb_eur_usd_raw.json")
 SILVER_PATH = Path("data/silver/ecb_eur_usd_clean.csv")
