@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 import pandas as pd
+import pandera.pandas as pa
 import requests
 
 # 1. Ρυθμίσεις API και διαδρομών (Bronze -> Silver)
@@ -10,11 +11,28 @@ PARAMS = {"lastNObservations": 30, "format": "jsondata"}
 BRONZE_PATH = Path("data/bronze/ecb_eur_usd_raw.json")
 SILVER_PATH = Path("data/silver/ecb_eur_usd_clean.csv")
 
+# 2. Ορισμός Data Contract για το Silver layer
+SILVER_SCHEMA = pa.DataFrameSchema(
+    {
+        "date": pa.Column(
+            "datetime64[ns]",
+            nullable=False,
+            unique=True,
+        ),
+        "eur_usd": pa.Column(
+            float,
+            nullable=False,
+            checks=pa.Check.in_range(0.5, 2.5),
+        ),
+    },
+    strict=True,  # Απορρίπτει άγνωστες/έξτρα στήλες
+)
+
 
 def extract_to_bronze() -> dict:
     """Τραβάει τα δεδομένα από την ΕΚΤ και αποθηκεύει το ωμό JSON στο Bronze."""
     response = requests.get(URL, params=PARAMS, timeout=(5, 15))
-    response.raise_for_status()  # Σταματάει αμέσως αν δεν είναι 200 OK
+    response.raise_for_status()
     payload = response.json()
 
     BRONZE_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -25,8 +43,8 @@ def extract_to_bronze() -> dict:
     return payload
 
 
-def transform_to_silver(payload: dict) -> pd.DataFrame:
-    """Αντιστοιχίζει ημερομηνίες-τιμές και αποθηκεύει καθαρό CSV στο Silver."""
+def transform_and_validate(payload: dict) -> pd.DataFrame:
+    """Καθαρίζει τα δεδομένα, εφαρμόζει το Data Contract και αποθηκεύει στο Silver."""
     time_values = payload["structure"]["dimensions"]["observation"][0]["values"]
     observations = payload["dataSets"][0]["series"]["0:0:0:0:0"]["observations"]
 
@@ -42,15 +60,19 @@ def transform_to_silver(payload: dict) -> pd.DataFrame:
     df["date"] = pd.to_datetime(df["date"])
     df = df.sort_values("date").reset_index(drop=True)
 
-    SILVER_PATH.parent.mkdir(parents=True, exist_ok=True)
-    df.to_csv(SILVER_PATH, index=False)
+    # Έλεγχος ποιότητας (Data Contract) πριν την αποθήκευση
+    validated_df = SILVER_SCHEMA.validate(df)
+    print("[Pandera] Data Contract πέρασε επιτυχώς!")
 
-    print(f"[Silver] Αποθηκεύτηκαν {len(df)} γραμμές: {SILVER_PATH}")
-    return df
+    SILVER_PATH.parent.mkdir(parents=True, exist_ok=True)
+    validated_df.to_csv(SILVER_PATH, index=False)
+
+    print(f"[Silver] Αποθηκεύτηκαν {len(validated_df)} γραμμές: {SILVER_PATH}")
+    return validated_df
 
 
 if __name__ == "__main__":
     raw_data = extract_to_bronze()
-    clean_df = transform_to_silver(raw_data)
+    clean_df = transform_and_validate(raw_data)
     print("\nΤελευταίες 5 παρατηρήσεις:")
     print(clean_df.tail())
